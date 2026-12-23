@@ -50,6 +50,8 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileChooserCallback;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private boolean isCheckingUpdate = false;
+    private boolean pendingManualCheck = false;
+    private boolean isDownloading = false;
     private boolean pendingInstallAfterPermission = false;
     private boolean pendingCleanup = false;
     private AlertDialog updateDialog;
@@ -126,64 +128,89 @@ public class MainActivity extends Activity {
 
     // ==================== 更新：检查 ====================
     private void checkForUpdate(final boolean silent) {
-        if (isCheckingUpdate) return;
+        if (isCheckingUpdate) {
+            if (!silent) pendingManualCheck = true;
+            return;
+        }
         isCheckingUpdate = true;
         new Thread(new Runnable() {
             @Override
             public void run() {
+                JSONObject rel = null;
+                Exception error = null;
                 try {
-                    final JSONObject rel = httpGetJson(REPO_API);
-                    final String tag = optString(rel, "tag_name");
-                    final String body = optString(rel, "body");
-                    String version = normalizeVersion(tag);
-                    final boolean newer = isNewerVersion(version, currentVersionName());
-                    String apkUrl = null;
-                    long size = 0;
-                    JSONArray assets = rel.optJSONArray("assets");
-                    if (assets != null) {
-                        for (int i = 0; i < assets.length(); i++) {
-                            JSONObject a = assets.optJSONObject(i);
-                            if (a != null && APK_ASSET_NAME.equals(a.optString("name"))) {
-                                apkUrl = a.optString("browser_download_url");
-                                size = a.optLong("size");
-                                break;
-                            }
-                        }
-                    }
-                    final String urlFinal = apkUrl;
-                    final long sizeFinal = size;
-                    isCheckingUpdate = false;
-                    if (newer && urlFinal != null && !urlFinal.isEmpty()) {
-                        uiHandler.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                showUpdateDialog(tag, body, urlFinal, sizeFinal);
-                            }
-                        });
-                    } else if (!silent) {
-                        uiHandler.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                toast("已是最新版本（" + currentVersionName() + "）");
-                            }
-                        });
-                    }
+                    rel = httpGetJson(REPO_API);
                 } catch (Exception e) {
-                    isCheckingUpdate = false;
+                    error = e;
+                }
+                isCheckingUpdate = false;
+                if (pendingManualCheck) {
+                    // 静默检查期间用户点了“检查更新”：以手动检查为准，重新查一次
+                    pendingManualCheck = false;
+                    checkForUpdate(false);
+                    return;
+                }
+                if (error != null) {
                     if (!silent) {
                         uiHandler.post(new Runnable() {
                             @Override
                             public void run() {
                                 toast("检查更新失败，请检查网络");
+                                notifyUpdateFinished();
                             }
                         });
                     }
+                    return;
+                }
+                final String tag = optString(rel, "tag_name");
+                final String body = optString(rel, "body");
+                String version = normalizeVersion(tag);
+                final boolean newer = isNewerVersion(version, currentVersionName());
+                String apkUrl = null;
+                long size = 0;
+                JSONArray assets = rel.optJSONArray("assets");
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a != null && APK_ASSET_NAME.equals(a.optString("name"))) {
+                            apkUrl = a.optString("browser_download_url");
+                            size = a.optLong("size");
+                            break;
+                        }
+                    }
+                }
+                final String urlFinal = apkUrl;
+                final long sizeFinal = size;
+                if (newer && urlFinal != null && !urlFinal.isEmpty()) {
+                    uiHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            showUpdateDialog(tag, body, urlFinal, sizeFinal);
+                            notifyUpdateFinished();
+                        }
+                    });
+                } else if (!silent) {
+                    uiHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast("已是最新版本（" + currentVersionName() + "）");
+                            notifyUpdateFinished();
+                        }
+                    });
                 }
             }
         }).start();
     }
 
+    private void notifyUpdateFinished() {
+        try {
+            webView.evaluateJavascript("window.__onUpdateChecked && window.__onUpdateChecked();", null);
+        } catch (Exception ignored) {
+        }
+    }
+
     private void showUpdateDialog(String tag, String body, final String apkUrl, final long size) {
+        if (updateDialog != null && updateDialog.isShowing()) return;
         StringBuilder msg = new StringBuilder();
         msg.append("当前版本 ").append(currentVersionName())
                 .append(" → 新版本 ").append(tag).append("\n\n");
@@ -205,6 +232,8 @@ public class MainActivity extends Activity {
     }
 
     private void downloadAndInstall(final String apkUrl) {
+        if (isDownloading) return;
+        isDownloading = true;
         if (!hasNetworkHint()) {
             toast("似乎没有网络");
         }
@@ -260,6 +289,7 @@ public class MainActivity extends Activity {
                         @Override
                         public void run() {
                             progress.dismiss();
+                            isDownloading = false;
                             startInstall();
                         }
                     });
@@ -268,6 +298,7 @@ public class MainActivity extends Activity {
                         @Override
                         public void run() {
                             progress.dismiss();
+                            isDownloading = false;
                             toast("下载失败：" + e.getMessage());
                         }
                     });
@@ -434,6 +465,11 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
+                    if (isCheckingUpdate) {
+                        // 静默检查进行中用户点了手动检查：等这次结束再补一次手动检查
+                        pendingManualCheck = true;
+                        return;
+                    }
                     checkForUpdate(false);
                 }
             });

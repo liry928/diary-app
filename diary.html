@@ -95,6 +95,11 @@
                     font-size: 12px; white-space: pre-wrap; max-height: 40vh; overflow-y: auto; margin-bottom: 16px; }
   .list-item { background: #fff; padding: 16px; border-radius: 12px; margin-bottom: 12px; 
                display: flex; justify-content: space-between; cursor: pointer; }
+  .list-item.busy { pointer-events: none; opacity: 0.7; }
+  .spinner { display: inline-block; width: 14px; height: 14px; margin-left: 6px; vertical-align: -2px;
+             border: 2px solid #c7c7cc; border-top-color: #007aff; border-radius: 50%;
+             animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
@@ -108,8 +113,8 @@
 
   <div id="tab-profile" class="view-container hidden">
     <h1>我的</h1>
-    <div class="list-item" onclick="checkUpdateClick()">
-      <span>检查更新</span>
+    <div class="list-item" id="updateItem" onclick="checkUpdateClick()">
+      <span>检查更新<span id="updateSpinner" class="spinner" style="display:none;"></span></span>
       <span style="color:#c7c7cc;">›</span>
     </div>
     <div class="list-item" onclick="openExport()">
@@ -196,6 +201,7 @@ var currentEditId = null;
 var currentMd = '';
 var saveTimer = null;
 var draftDate = null;
+var listScrollY = 0;
 
 function findEntry(id) {
   for (var i = 0; i < entries.length; i++) {
@@ -348,6 +354,8 @@ function switchTab(tab) {
 function openEditor(id) {
   currentEditId = id;
   draftDate = null;
+  // 记住列表当前滚动位置，退出编辑后恢复，避免被软键盘/焦点带回底部
+  listScrollY = window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
   var titleEl = document.getElementById('editTitle');
   var contentEl = document.getElementById('editContent');
   var dateEl = document.getElementById('editDate');
@@ -391,8 +399,23 @@ function handleBack() {
     }
   }
 
+  // 先让输入框失焦，避免隐藏编辑页后焦点把列表拉到底部
+  try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
   document.getElementById('editorPage').className = 'fullscreen-page hidden';
   renderList();
+  restoreListScroll();
+}
+
+function restoreListScroll() {
+  // 恢复列表滚动位置；软键盘收起/布局变化可能会继续把页面往上顶，所以延时再校正几次
+  var tries = [0, 50, 200, 400];
+  for (var i = 0; i < tries.length; i++) {
+    (function(delay) {
+      setTimeout(function() {
+        try { window.scrollTo(0, listScrollY); } catch (e) {}
+      }, delay);
+    })(tries[i]);
+  }
 }
 
 function deleteCurrent() {
@@ -408,6 +431,7 @@ function deleteCurrent() {
   
   document.getElementById('editorPage').className = 'fullscreen-page hidden';
   renderList();
+  restoreListScroll();
 }
 
 // ==================== 修改日期 ====================
@@ -739,8 +763,22 @@ window.__onDirError = function(msg) {
 };
 
 // ==================== 检查更新 ====================
+var updateBusy = false;
+function setUpdateBusy(b) {
+  updateBusy = b;
+  var s = document.getElementById('updateSpinner');
+  if (s) s.style.display = b ? 'inline-block' : 'none';
+  var it = document.getElementById('updateItem');
+  if (it) it.className = 'list-item' + (b ? ' busy' : '');
+}
+window.__onUpdateChecked = function() { setUpdateBusy(false); };
 function checkUpdateClick() {
-  if (window.AndroidDiary && AndroidDiary.checkUpdate) { AndroidDiary.checkUpdate(); return; }
+  if (updateBusy) return;
+  if (window.AndroidDiary && AndroidDiary.checkUpdate) {
+    setUpdateBusy(true);
+    AndroidDiary.checkUpdate();
+    return;
+  }
   alert('检查更新仅在 App 内可用');
 }
 
