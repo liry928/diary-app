@@ -763,7 +763,12 @@ window.__onDirError = function(msg) {
 };
 
 // ==================== 检查更新 ====================
+// 点击后强制“检查中”至少 3 秒：即使检查很快返回，3 秒内也不允许再次点击，
+// 避免网络慢时连续点击导致多次延迟弹窗/提示。
+var UPDATE_CHECK_COOLDOWN_MS = 3000;
 var updateBusy = false;
+var updateLockedUntil = 0;
+var updateCooldownTimer = null;
 function setUpdateBusy(b) {
   updateBusy = b;
   var s = document.getElementById('updateSpinner');
@@ -771,11 +776,30 @@ function setUpdateBusy(b) {
   var it = document.getElementById('updateItem');
   if (it) it.className = 'list-item' + (b ? ' busy' : '');
 }
-window.__onUpdateChecked = function() { setUpdateBusy(false); };
+function scheduleUpdateUnlock() {
+  var remain = updateLockedUntil - Date.now();
+  if (remain <= 0) {
+    if (updateCooldownTimer) { clearTimeout(updateCooldownTimer); updateCooldownTimer = null; }
+    setUpdateBusy(false);
+    return;
+  }
+  if (updateCooldownTimer) clearTimeout(updateCooldownTimer);
+  updateCooldownTimer = setTimeout(function() {
+    updateCooldownTimer = null;
+    scheduleUpdateUnlock();
+  }, remain);
+}
+window.__onUpdateChecked = function() {
+  // 检查结束：等锁定时间走完（至少 3 秒）再恢复可点击
+  scheduleUpdateUnlock();
+};
 function checkUpdateClick() {
   if (updateBusy) return;
+  if (Date.now() < updateLockedUntil) return;
   if (window.AndroidDiary && AndroidDiary.checkUpdate) {
+    updateLockedUntil = Date.now() + UPDATE_CHECK_COOLDOWN_MS;
     setUpdateBusy(true);
+    scheduleUpdateUnlock();
     AndroidDiary.checkUpdate();
     return;
   }

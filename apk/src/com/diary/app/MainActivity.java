@@ -43,6 +43,8 @@ public class MainActivity extends Activity {
 
     private static final String REPO_API = "https://api.github.com/repos/liry928/diary-app/releases/latest";
     private static final String APK_ASSET_NAME = "diary.apk";
+    private static final long MANUAL_CHECK_COOLDOWN_MS = 2500L;
+    private long lastManualCheckAt = 0L;
 
     private WebView webView;
     private String pendingExport = null;
@@ -128,10 +130,7 @@ public class MainActivity extends Activity {
 
     // ==================== 更新：检查 ====================
     private void checkForUpdate(final boolean silent) {
-        if (isCheckingUpdate) {
-            if (!silent) pendingManualCheck = true;
-            return;
-        }
+        if (isCheckingUpdate) return;
         isCheckingUpdate = true;
         new Thread(new Runnable() {
             @Override
@@ -144,14 +143,11 @@ public class MainActivity extends Activity {
                     error = e;
                 }
                 isCheckingUpdate = false;
-                if (pendingManualCheck) {
-                    // 静默检查期间用户点了“检查更新”：以手动检查为准，重新查一次
-                    pendingManualCheck = false;
-                    checkForUpdate(false);
-                    return;
-                }
+                // 静默检查进行中用户点了“检查更新”：这次请求的结果就按手动检查来反馈，不再重发请求
+                boolean isManual = !silent || pendingManualCheck;
+                pendingManualCheck = false;
                 if (error != null) {
-                    if (!silent) {
+                    if (isManual) {
                         uiHandler.post(new Runnable() {
                             @Override
                             public void run() {
@@ -186,10 +182,10 @@ public class MainActivity extends Activity {
                         @Override
                         public void run() {
                             showUpdateDialog(tag, body, urlFinal, sizeFinal);
-                            notifyUpdateFinished();
+                            if (isManual) notifyUpdateFinished();
                         }
                     });
-                } else if (!silent) {
+                } else if (isManual) {
                     uiHandler.post(new Runnable() {
                         @Override
                         public void run() {
@@ -465,11 +461,17 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
+                    long now = System.currentTimeMillis();
                     if (isCheckingUpdate) {
-                        // 静默检查进行中用户点了手动检查：等这次结束再补一次手动检查
+                        // 启动静默检查进行中用户点了手动检查：等这次结束补查一次，只补一次
                         pendingManualCheck = true;
                         return;
                     }
+                    if (now - lastManualCheckAt < MANUAL_CHECK_COOLDOWN_MS) {
+                        // 冷却期内忽略（原生层兜底，防止重复触发）
+                        return;
+                    }
+                    lastManualCheckAt = now;
                     checkForUpdate(false);
                 }
             });
