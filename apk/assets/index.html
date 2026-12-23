@@ -126,9 +126,15 @@
                  line-height: 38px; text-align: center; box-shadow: 0 2px 8px rgba(0,0,0,0.08); z-index: 1100; cursor: pointer;
                  pointer-events: auto; }
   .md-help-btn.hidden-by-typing { display: none; }
+  /* 帮助弹窗：居中对话框，点「知道了」即可关闭，不用滑到底 */
+  .modal-overlay.center { align-items: center; justify-content: center; }
+  .modal-content.dialog { width: calc(100% - 32px); max-width: 480px; max-height: 80vh; border-radius: 16px;
+                          padding-bottom: calc(20px + env(safe-area-inset-bottom));
+                          display: flex; flex-direction: column; }
+  .dialog-body { overflow-y: auto; flex: 1 1 auto; margin-bottom: 4px; }
   .md-help-table { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 14px; }
   .md-help-table td { border-bottom: 1px solid #ececf0; padding: 8px 4px; vertical-align: top; }
-  .md-help-table td:first-child { width: 88px; color: #48484a; white-space: nowrap; }
+  .md-help-table td:first-child { width: 80px; color: #48484a; white-space: nowrap; }
   .md-help-table code { background: #f0f0f2; padding: 1px 5px; border-radius: 4px; font-family: Menlo, Consolas, monospace; font-size: 13px; }
 </style>
 </head>
@@ -184,7 +190,10 @@
 <div id="editorPage" class="fullscreen-page hidden">
   <div class="editor-header">
     <button class="btn-text" onclick="handleBack()">‹ 返回</button>
-    <button id="btnDelete" class="btn-text danger hidden" onclick="deleteCurrent()">删除</button>
+    <div style="display:flex;gap:12px;">
+      <button class="btn-text" onclick="editorPreview()">预览</button>
+      <button id="btnDelete" class="btn-text danger hidden" onclick="deleteCurrent()">删除</button>
+    </div>
   </div>
   
   <!-- 独立滑动区域 -->
@@ -211,10 +220,10 @@
 </div>
 
 <!-- ==================== 3.6 Markdown 用法 ==================== -->
-<div id="modalMdHelp" class="modal-overlay">
-  <div class="modal-content">
+<div id="modalMdHelp" class="modal-overlay center">
+  <div class="modal-content dialog">
     <h3 style="margin-top:0;">Markdown 用法</h3>
-    <div id="mdHelpBody"></div>
+    <div id="mdHelpBody" class="dialog-body"></div>
     <button class="btn primary" onclick="closeMdHelp()">知道了</button>
   </div>
 </div>
@@ -359,6 +368,7 @@ function renderList() {
     groups[year].push(e);
   }
 
+  // 年份由新到旧，每年内按日期由近到远（最新在最上面）
   var sortedYears = Object.keys(groups).sort().reverse();
   var html = '';
 
@@ -366,7 +376,9 @@ function renderList() {
     var yearStr = sortedYears[y];
     html += '<div class="year-title">' + yearStr + '</div>';
     
-    groups[yearStr].reverse();
+    groups[yearStr].sort(function(a, b) {
+      return new Date(b.date).getTime() - new Date(a.date).getTime();
+    });
     for (var j = 0; j < groups[yearStr].length; j++) {
       var entry = groups[yearStr][j];
       var title = entry.title || (entry.content ? entry.content.substring(0,15) : '无标题');
@@ -959,11 +971,13 @@ function renderMarkdown(text) {
 // ==================== 阅读页 ====================
 var readerId = null;
 
-function openReader(id) {
+function openReader(id, fromList) {
   var e = findEntry(id);
   if (!e) return;
-  // 记住列表当前位置，返回时恢复
-  listScrollY = window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
+  // 从列表进来时记住列表当前位置，返回时恢复；从编辑页预览进来时不要覆盖
+  if (fromList !== false) {
+    listScrollY = window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
+  }
   readerId = id;
   document.getElementById('readerTitle').innerText = e.title || '无标题';
   document.getElementById('readerDate').innerText = formatDateCN(e.date);
@@ -984,27 +998,34 @@ function readerEdit() {
   openEditor(readerId);
 }
 
+// 编辑页「预览」：保存后回到阅读页，可在编辑/预览间来回切换
+function editorPreview() {
+  autoSave();
+  if (!currentEditId) { alert('还没有内容，先写点什么吧'); return; }
+  document.getElementById('editorPage').className = 'fullscreen-page hidden';
+  openReader(currentEditId, false);
+}
+
 // ==================== Markdown 用法帮助 ====================
 function mdHelpHtml() {
   var rows = [
-    ['标题', '<code># 一级标题</code>　<code>## 二级标题</code>　<code>### 三级标题</code>', '单独一行写，# 后面要有空格'],
-    ['粗体', '<code>**加粗文字**</code>', '显示为 <strong>加粗文字</strong>'],
-    ['引用', '<code>&gt; 引用内容</code>', '前面加 &gt; 和空格'],
-    ['斜体', '<code>*斜体文字*</code>', '显示为 <em>斜体文字</em>'],
-    ['删除线', '<code>~~划掉的字~~</code>', '显示为 <del>划掉的字</del>'],
-    ['无序列表', '<code>- 第一项</code>', '每行一个，行首是 - 加空格'],
-    ['有序列表', '<code>1. 第一项</code>', '每行一个，数字加点加空格'],
-    ['行内代码', '<code>`代码`</code>', '用反引号包起来'],
-    ['代码块', '<code>```</code> 换行写代码 换行 <code>```</code>', '三反引号独占一行开始/结束'],
-    ['链接', '<code>[文字](https://...) </code>', '只支持 http/https 地址'],
-    ['分割线', '<code>---</code>', '单独一行']
+    ['标题', '<code># 一级标题</code>　<code>## 二级标题</code>　<code>### 三级标题</code>'],
+    ['粗体', '<code>**加粗文字**</code>'],
+    ['引用', '<code>&gt; 引用内容</code>'],
+    ['斜体', '<code>*斜体文字*</code>'],
+    ['删除线', '<code>~~划掉的字~~</code>'],
+    ['无序列表', '<code>- 第一项</code>'],
+    ['有序列表', '<code>1. 第一项</code>'],
+    ['行内代码', '<code>`代码`</code>'],
+    ['代码块', '<code>```</code> 换行写代码 换行 <code>```</code>'],
+    ['链接', '<code>[文字](https://...)</code>'],
+    ['分割线', '<code>---</code>']
   ];
   var h = '<table class="md-help-table">';
   for (var i = 0; i < rows.length; i++) {
-    h += '<tr><td>' + rows[i][0] + '</td><td>' + rows[i][1] + '<br><span style="color:#8e8e93;font-size:12px;">' + rows[i][2] + '</span></td></tr>';
+    h += '<tr><td>' + rows[i][0] + '</td><td>' + rows[i][1] + '</td></tr>';
   }
   h += '</table>';
-  h += '<p style="color:#8e8e93;font-size:13px;">直接换行就是换行，不用空行。<br>普通文字不用写任何符号。</p>';
   return h;
 }
 
