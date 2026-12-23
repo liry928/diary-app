@@ -48,6 +48,8 @@ public class MainActivity extends Activity {
     private static final int REQ_IMPORT_FILE = 1003;
 
     private static final String REPO_API = "https://api.github.com/repos/liry928/diary-app/releases/latest";
+    private static final String REPO_ATOM = "https://github.com/liry928/diary-app/releases.atom";
+    private static final String REPO_DOWNLOAD_BASE = "https://github.com/liry928/diary-app/releases/download/";
     private static final String APK_ASSET_NAME = "diary.apk";
     private static final long MANUAL_CHECK_COOLDOWN_MS = 2500L;
     private long lastManualCheckAt = 0L;
@@ -164,7 +166,7 @@ public class MainActivity extends Activity {
                 JSONObject rel = null;
                 Exception error = null;
                 try {
-                    rel = httpGetJson(REPO_API);
+                    rel = fetchLatestRelease();
                 } catch (Exception e) {
                     error = e;
                 }
@@ -476,6 +478,103 @@ public class MainActivity extends Activity {
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    private static String httpGetText(String url, String accept) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(20000);
+            conn.setRequestProperty("Accept", accept);
+            conn.setRequestProperty("User-Agent", "DiaryApp");
+            conn.connect();
+            int code = conn.getResponseCode();
+            if (code != 200) throw new HttpStatusException(code);
+            InputStream in = conn.getInputStream();
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            return bos.toString("UTF-8");
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    /**
+     * 获取最新 Release：先走 GitHub API；被限流（403）或失败时改用 releases.atom 订阅源，
+     * 该地址走 github.com 网页，不占 API 的 60 次/小时匿名配额。
+     */
+    private static JSONObject fetchLatestRelease() throws Exception {
+        Exception apiError;
+        try {
+            return httpGetJson(REPO_API);
+        } catch (Exception e) {
+            apiError = e;
+        }
+        try {
+            String xml = httpGetText(REPO_ATOM, "application/atom+xml");
+            JSONObject rel = parseLatestFromAtom(xml);
+            if (rel != null) return rel;
+        } catch (Exception ignored) {
+        }
+        throw apiError;
+    }
+
+    private static JSONObject parseLatestFromAtom(String xml) {
+        try {
+            int entryStart = xml.indexOf("<entry>");
+            int entryEnd = xml.indexOf("</entry>");
+            if (entryStart < 0 || entryEnd < 0) return null;
+            String entry = xml.substring(entryStart + 7, entryEnd);
+            String tag = between(entry, "<title>", "</title>");
+            if (tag == null) return null;
+            tag = tag.trim();
+            if (tag.isEmpty()) return null;
+            String bodyHtml = between(entry, "<content", "</content>");
+            if (bodyHtml != null) {
+                bodyHtml = bodyHtml.substring(bodyHtml.indexOf('>') + 1);
+            }
+            String body = bodyHtml == null ? "" : htmlToText(unescapeXml(bodyHtml)).trim();
+            JSONObject rel = new JSONObject();
+            rel.put("tag_name", tag);
+            rel.put("body", body);
+            JSONObject asset = new JSONObject();
+            asset.put("name", APK_ASSET_NAME);
+            asset.put("browser_download_url", REPO_DOWNLOAD_BASE + tag + "/" + APK_ASSET_NAME);
+            asset.put("size", 0);
+            JSONArray assets = new JSONArray();
+            assets.put(asset);
+            rel.put("assets", assets);
+            return rel;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String between(String s, String startToken, String endToken) {
+        int a = s.indexOf(startToken);
+        if (a < 0) return null;
+        int b = s.indexOf(endToken, a + startToken.length());
+        if (b < 0) return null;
+        return s.substring(a + startToken.length(), b);
+    }
+
+    private static String unescapeXml(String s) {
+        return s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+                .replace("&apos;", "'").replace("&#39;", "'").replace("&amp;", "&");
+    }
+
+    private static String htmlToText(String html) {
+        String s = html.replaceAll("(?i)<br\\s*/?>", "\n")
+                .replaceAll("(?i)</p>", "\n")
+                .replaceAll("(?i)</li>", "\n")
+                .replaceAll("(?i)<li[^>]*>", "")
+                .replaceAll("<[^>]+>", "");
+        s = s.replaceAll("[ \\t]+\\n", "\n").replaceAll("\\n{3,}", "\n\n").trim();
+        return s;
     }
 
     private static String optString(JSONObject o, String key) {
