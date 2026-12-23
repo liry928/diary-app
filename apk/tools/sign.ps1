@@ -16,10 +16,22 @@ $ErrorActionPreference = "Stop"
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent (Split-Path -Parent $here)
-if (-not $Unsigned) { $Unsigned = Join-Path $root "日记-unsigned.apk" }
-if (-not $Out) { $Out = Join-Path $root "日记.apk" }
+if (-not $Unsigned) { $Unsigned = Join-Path $root "diary-unsigned.apk" }
+if (-not $Out) { $Out = Join-Path $root "diary.apk" }
 
-$bt = "D:\Android\Sdk\build-tools\36.0.0"
+# --- locate Android SDK build-tools (no hardcoded machine paths) ---
+$sdk = $env:ANDROID_HOME
+if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
+if (-not $sdk -and (Test-Path (Join-Path $root "local.properties"))) {
+    $line = Select-String -Path (Join-Path $root "local.properties") -Pattern '^sdk\.dir\s*=' | Select-Object -First 1
+    if ($line) { $sdk = ($line.Line -split '=', 2)[1].Trim().Replace('\\', '\').Replace('\:', ':') }
+}
+if (-not $sdk -or -not (Test-Path $sdk)) { throw "Android SDK not found. Set ANDROID_HOME or ANDROID_SDK_ROOT." }
+$btRoot = Join-Path $sdk "build-tools"
+if (-not (Test-Path $btRoot)) { throw "build-tools not found under $btRoot" }
+$bt = Get-ChildItem $btRoot -Directory | Sort-Object { [version]$_.Name } | Select-Object -Last 1 | ForEach-Object { $_.FullName }
+Write-Host "Using build-tools: $bt"
+
 $javaHome = $env:JAVA_HOME
 if (-not $javaHome) {
     $javac = Get-Command javac -ErrorAction SilentlyContinue

@@ -1,4 +1,4 @@
-# 日记
+# 日记 (Diary)
 
 一个手机端单文件日记应用：纯 HTML 页面 + 轻量 Android WebView 壳。
 
@@ -11,10 +11,12 @@
 - 选择存储位置（Android SAF），每写/改一篇日记自动同步一个 `.md` 文件（标题 + 日期 + 正文）
 - 删除同步
 
+> 说明：应用界面为中文，但仓库内文件名、脚本路径统一使用英文（如 `diary.html`、`diary.apk`），避免跨平台中文路径问题。
+
 ## 目录
 
 ```
-日记_v2.html           页面源码（与 apk/assets/index.html 保持一致）
+diary.html             页面源码（与 apk/assets/index.html 保持一致）
 apk/
   AndroidManifest.xml
   src/                 Java 源码（WebView 壳 + 原生桥接）
@@ -35,8 +37,7 @@ apk\tools\sign.ps1
 
 签名密钥固定：`apk/tools/signing/diary-sign.jks`。
 **这个文件不入库，也不要删除**——覆盖安装必须用同一个密钥签名。
-
-> 说明：`sign.ps1` 里的口令目前写在脚本中，仅供本机使用；不要把带真实口令的脚本提交到公开仓库。
+口令不再写在脚本里：通过环境变量 `DIARY_KS_PASS`，或本地文件 `apk/tools/signing/password.txt` 提供。
 
 ## 下载
 
