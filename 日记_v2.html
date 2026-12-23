@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>我的日记</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         background: #f5f5f7; color: #1c1c1e; padding-bottom: 80px; }
+  
+  .hidden { display: none !important; }
+
+  /* 列表页容器 */
+  .view-container { 
+    padding: calc(30px + env(safe-area-inset-top)) 16px 20px 16px; 
+    -webkit-overflow-scrolling: touch; 
+  }
+  h1 { font-size: 26px; margin: 0 0 20px 0; }
+  .year-title { font-size: 22px; font-weight: 700; margin: 20px 0 10px 0; color: #1c1c1e; }
+
+  /* 笔记卡片 */
+  .card { background: #fff; border-radius: 16px; padding: 16px; margin-bottom: 12px; 
+          box-shadow: 0 1px 4px rgba(0,0,0,.04); position: relative; cursor: pointer; }
+  .card:active { background: #f0f0f2; }
+  .card::before { content: ''; position: absolute; left: 16px; top: 18px; bottom: 16px; width: 4px; 
+                  background: #d4b05c; border-radius: 2px; }
+  .card-content { margin-left: 16px; }
+  .card-title { font-size: 17px; font-weight: 600; margin-bottom: 6px; 
+                white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card-meta { font-size: 14px; color: #8e8e93; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* 悬浮添加按钮 */
+  .fab { position: fixed; right: 20px; bottom: 90px; width: 56px; height: 56px; border-radius: 28px; 
+         background: #007aff; color: white; font-size: 32px; text-align: center; line-height: 54px; 
+         box-shadow: 0 4px 12px rgba(0,122,255,0.3); border: none; z-index: 999; outline: none; }
+
+  /* 底部导航 */
+  .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; height: 60px; background: #fff;
+                display: flex; border-top: 1px solid #e5e5ea; z-index: 100; 
+                padding-bottom: env(safe-area-inset-bottom); }
+  .nav-item { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; 
+              font-size: 12px; color: #8e8e93; cursor: pointer; }
+  .nav-item.active { color: #007aff; }
+
+  /* ================= 关键修复：全屏编辑页面 ================= */
+  .fullscreen-page { 
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0; 
+    background: #f5f5f7; z-index: 1000; 
+    display: flex; 
+    flex-direction: column; 
+    overflow: hidden; /* 禁止整个页面滚动，防止光标强制回弹 */
+  }
+  
+  .editor-header { 
+    flex-shrink: 0;
+    display: flex; justify-content: space-between; align-items: center; 
+    padding: calc(40px + env(safe-area-inset-top)) 16px 12px 16px; 
+    background: #f5f5f7; 
+  }
+  .btn-text { background: none; border: none; font-size: 18px; color: #007aff; padding: 8px 0; outline: none; cursor: pointer; }
+  .btn-text.danger { color: #ff3b30; }
+  
+  /* 中间内容区独立滚动 */
+  .editor-body { 
+    flex: 1; 
+    overflow-y: auto; /* 只有这里面能滑 */
+    padding: 16px; 
+    padding-bottom: calc(60px + env(safe-area-inset-bottom)); 
+    -webkit-overflow-scrolling: touch;
+    overflow-anchor: none; /* 核心：防止浏览器自作聪明乱拉滚动条 */
+  }
+  
+  .input-title { width: 100%; border: none; background: transparent; font-size: 24px; font-weight: 700; 
+                 outline: none; margin-bottom: 8px; font-family: inherit; }
+  .input-date { font-size: 14px; color: #8e8e93; margin-bottom: 16px; display: block; }
+  
+  /* 动态高度撑开的输入框 */
+  .input-content { width: 100%; border: none; background: transparent; font-size: 16px; line-height: 1.7; 
+                   min-height: 50vh; outline: none; resize: none; font-family: inherit; overflow: hidden; }
+  
+  /* 导出弹窗 */
+  .modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.4); 
+                   z-index: 2000; display: none; align-items: flex-end; }
+  .modal-overlay.show { display: flex; }
+  .modal-content { background: #fff; width: 100%; max-height: 80%; border-radius: 20px 20px 0 0; 
+                   padding: 20px; padding-bottom: calc(20px + env(safe-area-inset-bottom)); overflow-y: auto; }
+  
+  .btn { width: 100%; padding: 14px; border: none; border-radius: 10px; font-size: 16px; font-weight: 500; 
+         margin-top: 10px; outline: none; cursor: pointer; }
+  .btn.primary { background: #007aff; color: #fff; }
+  .btn.secondary { background: #e5e5ea; color: #1c1c1e; }
+
+  .export-preview { background: #f5f5f7; border-radius: 12px; padding: 12px; font-family: monospace; 
+                    font-size: 12px; white-space: pre-wrap; max-height: 40vh; overflow-y: auto; margin-bottom: 16px; }
+  .list-item { background: #fff; padding: 16px; border-radius: 12px; margin-bottom: 12px; 
+               display: flex; justify-content: space-between; cursor: pointer; }
+</style>
+</head>
+<body>
+
+<!-- ==================== 1. 主页面 ==================== -->
+<div id="mainPages">
+  <div id="tab-journal" class="view-container">
+    <h1>日记</h1>
+    <div id="journal-list"></div>
+  </div>
+
+  <div id="tab-profile" class="view-container hidden">
+    <h1>我的</h1>
+    <div class="list-item" onclick="openExport()">
+      <span>导出 Markdown</span>
+      <span style="color:#c7c7cc;">›</span>
+    </div>
+    <div class="list-item" onclick="document.getElementById('importFile').click()">
+      <span>导入日记（.md）</span>
+      <span style="color:#c7c7cc;">›</span>
+    </div>
+    <div class="list-item" onclick="openImportText()">
+      <span>粘贴文本导入</span>
+      <span style="color:#c7c7cc;">›</span>
+    </div>
+    <div class="list-item" onclick="chooseDir()">
+      <span>存储位置 <span id="dirName" style="color:#8e8e93;font-size:13px;"></span></span>
+      <span style="color:#c7c7cc;">›</span>
+    </div>
+    <input type="file" id="importFile" accept=".md,.markdown,.txt" multiple hidden onchange="handleImportFiles(this.files)">
+  </div>
+
+  <button id="fabAdd" class="fab" onclick="openEditor(null)">+</button>
+
+  <div class="bottom-nav">
+    <div class="nav-item active" id="nav-journal" onclick="switchTab('journal')">
+      <span style="font-size:18px;">📔</span>
+      <span>日记</span>
+    </div>
+    <div class="nav-item" id="nav-profile" onclick="switchTab('profile')">
+      <span style="font-size:18px;">👤</span>
+      <span>我的</span>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 2. 全屏编辑页 ==================== -->
+<div id="editorPage" class="fullscreen-page hidden">
+  <div class="editor-header">
+    <button class="btn-text" onclick="handleBack()">‹ 返回</button>
+    <button id="btnDelete" class="btn-text danger hidden" onclick="deleteCurrent()">删除</button>
+  </div>
+  
+  <!-- 独立滑动区域 -->
+  <div class="editor-body" id="editorBody">
+    <input type="text" id="editTitle" class="input-title" placeholder="标题" oninput="triggerAutoSave()">
+    <span id="editDate" class="input-date" style="cursor:pointer;display:inline;" onclick="openDatePicker()" title="点此修改日期"></span><span class="input-date" style="display:inline;margin-left:6px;color:#c7c7cc;cursor:pointer;" onclick="openDatePicker()">✎</span>
+    <input type="date" id="datePicker" style="position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;" onchange="applyPickedDate(this.value)">
+    <textarea id="editContent" class="input-content" placeholder="开始写点什么吧..." oninput="handleInput(this)"></textarea>
+  </div>
+</div>
+
+<!-- ==================== 3. 导出弹窗 ==================== -->
+<div id="modalExport" class="modal-overlay">
+  <div class="modal-content">
+    <h3 style="margin-top:0;">导出 Markdown</h3>
+    <div id="exportPreview" class="export-preview"></div>
+    <button class="btn secondary" onclick="closeExport()">关闭</button>
+    <button class="btn secondary" onclick="downloadMd()">下载 .md 文件</button>
+    <button class="btn primary" onclick="copyMd()">复制全文</button>
+  </div>
+</div>
+
+<!-- ==================== 4. 粘贴文本导入弹窗 ==================== -->
+<div id="modalImport" class="modal-overlay">
+  <div class="modal-content">
+    <h3 style="margin-top:0;">粘贴文本导入</h3>
+    <textarea id="importText" class="export-preview" style="width:100%;min-height:120px;border:none;outline:none;resize:vertical;" placeholder="把「导出 Markdown」里复制的内容粘贴到这里..."></textarea>
+    <button class="btn secondary" onclick="pasteFromClipboard()">从剪贴板粘贴</button>
+    <button class="btn secondary" onclick="closeImportText()">取消</button>
+    <button class="btn primary" onclick="importFromText()">导入</button>
+  </div>
+</div>
+
+<script>
+// ==================== 核心数据 ====================
+var KEY = 'diary_entries_final';
+var entries = [];
+try { 
+  var stored = localStorage.getItem(KEY);
+  if (stored) entries = JSON.parse(stored); 
+} catch(e) {}
+
+var currentEditId = null;
+var currentMd = '';
+var saveTimer = null;
+var draftDate = null;
+
+function findEntry(id) {
+  for (var i = 0; i < entries.length; i++) {
+    if (entries[i].id === id) return entries[i];
+  }
+  return null;
+}
+
+function saveData() { 
+  try { localStorage.setItem(KEY, JSON.stringify(entries)); } catch(e){} 
+}
+
+function formatDateCN(isoStr) {
+  var d = new Date(isoStr);
+  if (isNaN(d.getTime())) return '';
+  return d.getFullYear() + '年' + (d.getMonth()+1) + '月' + d.getDate() + '日';
+}
+
+// ==================== 输入框自动撑高 ====================
+function handleInput(el) {
+  // 保存当前滚动位置，防止变矮时浏览器强制回弹
+  var scrollContainer = document.getElementById('editorBody');
+  var currentScrollTop = scrollContainer.scrollTop;
+  
+  el.style.height = 'auto';
+  el.style.height = el.scrollHeight + 'px';
+  
+  // 恢复滚动位置
+  scrollContainer.scrollTop = currentScrollTop;
+  
+  triggerAutoSave();
+}
+
+// ==================== 自动保存机制 ====================
+function triggerAutoSave() {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(autoSave, 500);
+}
+
+function autoSave() {
+  var title = document.getElementById('editTitle').value.trim();
+  var content = document.getElementById('editContent').value.trim();
+  
+  if (currentEditId) {
+    var idx = -1;
+    for (var i = 0; i < entries.length; i++) {
+      if (entries[i].id === currentEditId) { idx = i; break; }
+    }
+    if (idx !== -1) {
+      entries[idx].title = title;
+      entries[idx].content = content;
+      if (draftDate) entries[idx].date = draftDate;
+    }
+  } else {
+    if (title || content) {
+      var newEntry = {
+        id: Date.now(),
+        title: title,
+        content: content,
+        date: draftDate || new Date().toISOString()
+      };
+      entries.push(newEntry);
+      currentEditId = newEntry.id; 
+    }
+  }
+  saveData();
+  scheduleSync();
+}
+
+function forceSaveOnExit() {
+  if (!document.getElementById('editorPage').classList.contains('hidden')) {
+    autoSave();
+  }
+}
+window.addEventListener('pagehide', forceSaveOnExit);
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'hidden') {
+    forceSaveOnExit();
+  }
+});
+
+// ==================== 页面渲染 ====================
+function renderList() {
+  var listEl = document.getElementById('journal-list');
+  if (!listEl) return;
+  
+  entries = entries.filter(function(e) {
+    return (e.title && e.title.trim()) || (e.content && e.content.trim());
+  });
+  saveData();
+
+  if (entries.length === 0) {
+    listEl.innerHTML = '<div style="text-align:center; color:#8e8e93; padding:40px 0;">还没有日记，点击右下角 + 写一条吧</div>';
+    return;
+  }
+
+  var groups = {};
+  for (var i = 0; i < entries.length; i++) {
+    var e = entries[i];
+    var year = new Date(e.date).getFullYear() + '年';
+    if (!groups[year]) groups[year] = [];
+    groups[year].push(e);
+  }
+
+  var sortedYears = Object.keys(groups).sort().reverse();
+  var html = '';
+
+  for (var y = 0; y < sortedYears.length; y++) {
+    var yearStr = sortedYears[y];
+    html += '<div class="year-title">' + yearStr + '</div>';
+    
+    groups[yearStr].reverse();
+    for (var j = 0; j < groups[yearStr].length; j++) {
+      var entry = groups[yearStr][j];
+      var title = entry.title || (entry.content ? entry.content.substring(0,15) : '无标题');
+      var preview = entry.content || '无附加文本';
+      var dateStr = formatDateCN(entry.date);
+      
+      html += '<div class="card" onclick="openEditor(' + entry.id + ')">' +
+          '<div class="card-content">' +
+            '<div class="card-title">' + title + '</div>' +
+            '<div class="card-meta">' + dateStr + ' &nbsp; ' + preview + '</div>' +
+          '</div>' +
+        '</div>';
+    }
+  }
+  listEl.innerHTML = html;
+}
+
+// ==================== 页面切换 ====================
+function switchTab(tab) {
+  var j = document.getElementById('tab-journal');
+  var p = document.getElementById('tab-profile');
+  var fab = document.getElementById('fabAdd');
+  var navJ = document.getElementById('nav-journal');
+  var navP = document.getElementById('nav-profile');
+  
+  if (tab === 'journal') {
+    j.className = 'view-container'; p.className = 'view-container hidden';
+    navJ.className = 'nav-item active'; navP.className = 'nav-item';
+    fab.style.display = 'block';
+  } else {
+    j.className = 'view-container hidden'; p.className = 'view-container';
+    navJ.className = 'nav-item'; navP.className = 'nav-item active';
+    fab.style.display = 'none';
+  }
+}
+
+// ==================== 编辑器逻辑 ====================
+function openEditor(id) {
+  currentEditId = id;
+  draftDate = null;
+  var titleEl = document.getElementById('editTitle');
+  var contentEl = document.getElementById('editContent');
+  var dateEl = document.getElementById('editDate');
+  var btnDelete = document.getElementById('btnDelete');
+
+  if (id) {
+    var e = findEntry(id);
+    if(!e) return;
+    titleEl.value = e.title || '';
+    contentEl.value = e.content || '';
+    draftDate = e.date;
+    dateEl.innerText = formatDateCN(e.date);
+    btnDelete.className = 'btn-text danger';
+  } else {
+    titleEl.value = '';
+    contentEl.value = '';
+    draftDate = new Date().toISOString();
+    dateEl.innerText = formatDateCN(draftDate);
+    btnDelete.className = 'btn-text danger hidden';
+  }
+
+  document.getElementById('editorPage').className = 'fullscreen-page';
+  
+  setTimeout(function() {
+    contentEl.style.height = 'auto';
+    contentEl.style.height = contentEl.scrollHeight + 'px';
+  }, 10);
+}
+
+function handleBack() {
+  autoSave();
+  
+  if (currentEditId) {
+    var idx = -1;
+    for (var i = 0; i < entries.length; i++) {
+      if (entries[i].id === currentEditId) { idx = i; break; }
+    }
+    if (idx !== -1 && !entries[idx].title && !entries[idx].content) {
+      entries.splice(idx, 1);
+      saveData();
+    }
+  }
+
+  document.getElementById('editorPage').className = 'fullscreen-page hidden';
+  renderList();
+}
+
+function deleteCurrent() {
+  if (!confirm('确定要删除这条日记吗？')) return;
+  
+  removeSyncedFile(currentEditId);
+  var newEntries = [];
+  for (var i = 0; i < entries.length; i++) {
+    if (entries[i].id !== currentEditId) newEntries.push(entries[i]);
+  }
+  entries = newEntries;
+  saveData();
+  
+  document.getElementById('editorPage').className = 'fullscreen-page hidden';
+  renderList();
+}
+
+// ==================== 修改日期 ====================
+function toDateInputValue(iso) {
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) d = new Date();
+  var m = d.getMonth() + 1, day = d.getDate();
+  return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (day < 10 ? '0' : '') + day;
+}
+
+function openDatePicker() {
+  var picker = document.getElementById('datePicker');
+  picker.value = toDateInputValue(draftDate || new Date().toISOString());
+  try { picker.showPicker(); } catch (e) { picker.click(); }
+}
+
+function applyPickedDate(val) {
+  if (!val) return;
+  var parts = val.split('-');
+  var now = new Date();
+  // 保留原来的时分秒，只改年月日
+  var d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  var base = new Date(draftDate || now.toISOString());
+  if (!isNaN(base.getTime())) d = new Date(base.getTime());
+  d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10),
+               d.getHours(), d.getMinutes(), d.getSeconds());
+  draftDate = d.toISOString();
+  document.getElementById('editDate').innerText = formatDateCN(draftDate);
+  autoSave();
+}
+
+// ==================== Markdown 工具 ====================
+function entryToMd(e) {
+  return '## ' + formatDateCN(e.date) + '\n\n### ' + (e.title || '无标题') + '\n\n' + (e.content || '') + '\n';
+}
+
+function safeFileName(title) {
+  var name = (title || '无标题').replace(/[\\/:*?"<>|\r\n]+/g, '_').trim();
+  if (!name) name = '无标题';
+  if (name.length > 50) name = name.substring(0, 50);
+  return name;
+}
+
+// ==================== 导出逻辑 ====================
+function openExport() {
+  var md = '# 我的日记\n\n';
+  for (var i = 0; i < entries.length; i++) {
+    md += entryToMd(entries[i]) + '\n';
+  }
+  currentMd = md;
+  document.getElementById('exportPreview').innerText = md;
+  document.getElementById('modalExport').className = 'modal-overlay show';
+}
+
+function downloadMd() {
+  if (window.AndroidDiary) { AndroidDiary.saveExport(currentMd); return; }
+  var blob = new Blob([currentMd], { type: 'text/markdown;charset=utf-8' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '我的日记.md';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function() { URL.revokeObjectURL(a.href); document.body.removeChild(a); }, 1000);
+}
+
+function closeExport() {
+  document.getElementById('modalExport').className = 'modal-overlay';
+}
+
+function copyMd() {
+  var textarea = document.createElement('textarea');
+  textarea.value = currentMd;
+  document.body.appendChild(textarea);
+  textarea.select();
+  try { document.execCommand('copy'); alert('已复制到剪贴板'); } 
+  catch (err) { alert('复制失败'); }
+  document.body.removeChild(textarea);
+}
+
+// ==================== 存储位置（File System Access API） ====================
+var dirHandle = null;
+var dirSupported = !!(window.showDirectoryPicker);
+var syncTimer = null;
+
+function hasFsSupport() {
+  return !!(dirHandle || window.showDirectoryPicker);
+}
+
+function scheduleSync() {
+  if (!dirHandle) return;
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = setTimeout(function() {
+    var e = currentEditId ? findEntry(currentEditId) : null;
+    if (e) writeEntryFile(e);
+  }, 600);
+}
+
+function buildFileName(e) {
+  var d = new Date(e.date);
+  var m = d.getMonth() + 1, day = d.getDate();
+  var stamp = d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (day < 10 ? '0' : '') + day;
+  return stamp + '_' + safeFileName(e.title) + '.md';
+}
+
+async function writeEntryFile(e) {
+  if (!dirHandle) return;
+  try {
+    var name = buildFileName(e);
+    if (e._file) {
+      // 标题或日期变了，把旧文件删掉
+      if (e._file !== name) {
+        try { await dirHandle.removeEntry(e._file); } catch (err) {}
+      }
+    }
+    var fh = await dirHandle.getFileHandle(name, { create: true });
+    var w = await fh.createWritable();
+    await w.write(entryToMd(e));
+    await w.close();
+    e._file = name;
+    saveData();
+  } catch (err) {
+    alert('写入文件失败：' + (err && err.message || err));
+  }
+}
+
+async function removeSyncedFile(id) {
+  if (!dirHandle) return;
+  var e = findEntry(id);
+  if (e && e._file) {
+    try { await dirHandle.removeEntry(e._file); } catch (err) {}
+  }
+}
+
+async function chooseDir() {
+  if (window.AndroidDiary) { AndroidDiary.pickDirectory(); return; }
+  if (!window.showDirectoryPicker) {
+    alert('当前浏览器不支持直接选择文件夹，请用 Chrome / Edge 打开本页（需 Chrome 86+）。');
+    return;
+  }
+  try {
+    dirHandle = await window.showDirectoryPicker();
+    document.getElementById('dirName').innerText = dirHandle.name;
+    localStorage.setItem('diary_dir_name', dirHandle.name);
+    await saveDirHandle(dirHandle);
+    var entries2 = entries;
+    for (var i = 0; i < entries2.length; i++) {
+      if (entries2[i].title || entries2[i].content) await writeEntryFile(entries2[i]);
+    }
+    alert('已选择文件夹「' + dirHandle.name + '」，之后的日记会自动写入这里。');
+  } catch (err) {
+    if (err && err.name !== 'AbortError') alert('选择文件夹失败：' + (err && err.message || err));
+  }
+}
+
+// 把文件夹句柄存进 IndexedDB，刷新页面后还能续用
+function openDb(cb) {
+  if (typeof indexedDB === 'undefined') { cb(null); return; }
+  var req = indexedDB.open('diary_fs', 1);
+  req.onupgradeneeded = function() { req.result.createObjectStore('handles'); };
+  req.onsuccess = function() { cb(req.result); };
+  req.onerror = function() { cb(null); };
+}
+
+function saveDirHandle(handle) {
+  return new Promise(function(resolve) {
+    openDb(function(db) {
+      if (!db) return resolve();
+      var tx = db.transaction('handles', 'readwrite');
+      tx.objectStore('handles').put(handle, 'dir');
+      tx.oncomplete = function() { resolve(); };
+      tx.onerror = function() { resolve(); };
+    });
+  });
+}
+
+function restoreDirHandle() {
+  openDb(function(db) {
+    if (!db) return;
+    var req = db.transaction('handles', 'readonly').objectStore('handles').get('dir');
+    req.onsuccess = function() {
+      if (!req.result) return;
+      dirHandle = req.result;
+      document.getElementById('dirName').innerText = dirHandle.name;
+      if (dirHandle.requestPermission) {
+        dirHandle.requestPermission({ mode: 'readwrite' }).then(function(state) {
+          if (state !== 'granted') dirHandle = null;
+        });
+      }
+    };
+  });
+}
+
+// ==================== 导入 ====================
+function parseImportedMd(text) {
+  var out = [];
+  var lines = text.replace(/\r\n/g, '\n').split('\n');
+  var cur = null;
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i];
+    var mDate = line.match(/^## (.+)$/);
+    var mTitle = line.match(/^### (.+)$/);
+    if (mDate) {
+      if (cur) out.push(cur);
+      cur = { dateText: mDate[1].trim(), title: '', contentLines: [] };
+    } else if (mTitle && cur) {
+      cur.title = mTitle[1].trim();
+    } else if (cur) {
+      cur.contentLines.push(line);
+    }
+  }
+  if (cur) out.push(cur);
+
+  // 不是旧导出格式时，整篇当正文
+  if (out.length === 0) {
+    var t = text.trim();
+    if (!t) return [];
+    var first = lines[0].replace(/^#+\s*/, '').trim();
+    out.push({ dateText: '', title: first.slice(0, 30), contentLines: lines.slice(1) });
+  }
+
+  return out.map(function(x) {
+    var dateText = x.dateText.replace(/\s+/g, '');
+    var m = dateText.match(/^(\d{4})年(\d{1,2})月(\d{1,2})日$/);
+    var d = m ? new Date(parseInt(m[1],10), parseInt(m[2],10)-1, parseInt(m[3],10)) : new Date();
+    if (isNaN(d.getTime())) d = new Date();
+    var content = x.contentLines.join('\n').trim();
+    return { id: Date.now() + Math.floor(Math.random() * 100000), title: x.title || content.substring(0, 15), content: content, date: d.toISOString() };
+  });
+}
+
+function handleImportFiles(files) {
+  if (!files || !files.length) return;
+  var loaded = 0;
+  var imported = [];
+  for (var i = 0; i < files.length; i++) {
+    (function(file) {
+      var reader = new FileReader();
+      reader.onload = function() {
+        imported = imported.concat(parseImportedMd(String(reader.result)));
+        loaded++;
+        if (loaded === files.length) {
+          for (var j = 0; j < imported.length; j++) entries.push(imported[j]);
+          saveData();
+          renderList();
+          alert('已导入 ' + imported.length + ' 篇日记。');
+        }
+      };
+      reader.onerror = function() {
+        loaded++;
+        if (loaded === files.length) alert('读取文件失败');
+      };
+      reader.readAsText(file, 'utf-8');
+    })(files[i]);
+  }
+}
+
+// ==================== 粘贴文本导入 ====================
+function openImportText() {
+  var el = document.getElementById('importText');
+  if (el) el.value = '';
+  document.getElementById('modalImport').className = 'modal-overlay show';
+  if (window.AndroidDiary) pasteFromClipboard();
+}
+
+function pasteFromClipboard() {
+  if (window.AndroidDiary) {
+    var t = AndroidDiary.readClipboard();
+    if (!t) { alert('剪贴板是空的'); return; }
+    document.getElementById('importText').value = t;
+    return;
+  }
+  if (navigator.clipboard && navigator.clipboard.readText) {
+    navigator.clipboard.readText().then(function(t) {
+      document.getElementById('importText').value = t;
+    }).catch(function() { alert('无法读取剪贴板，请手动粘贴'); });
+  }
+}
+
+function closeImportText() {
+  document.getElementById('modalImport').className = 'modal-overlay';
+}
+
+function importFromText() {
+  var text = document.getElementById('importText').value;
+  var imported = parseImportedMd(text);
+  if (!imported.length) { alert('没有可导入的内容'); return; }
+  for (var i = 0; i < imported.length; i++) entries.push(imported[i]);
+  saveData();
+  renderList();
+  closeImportText();
+  alert('已导入 ' + imported.length + ' 篇日记。');
+}
+
+
+// ==================== Android WebView 桥接 ====================
+function makeAndroidDirHandle(name) {
+  return {
+    name: name,
+    getFileHandle: function(fn) {
+      return Promise.resolve({
+        createWritable: function() {
+          return Promise.resolve({
+            write: function(data) {
+              var msg = AndroidDiary.writeFile(fn, String(data));
+              if (msg) alert('写入文件失败：' + msg);
+              return Promise.resolve();
+            },
+            close: function() { return Promise.resolve(); }
+          });
+        }
+      });
+    },
+    removeEntry: function(fn) { AndroidDiary.deleteFile(fn); return Promise.resolve(); },
+    requestPermission: function() { return Promise.resolve('granted'); }
+  };
+}
+
+window.__onDirChosen = async function(name) {
+  dirHandle = makeAndroidDirHandle(name);
+  document.getElementById('dirName').innerText = name;
+  for (var i = 0; i < entries.length; i++) {
+    if (entries[i].title || entries[i].content) await writeEntryFile(entries[i]);
+  }
+  alert('已选择文件夹「' + name + '」，之后的日记会自动写入这里。');
+};
+
+window.__onDirError = function(msg) {
+  alert('选择文件夹失败：' + msg);
+};
+
+// ==================== 启动 ====================
+if (localStorage.getItem('diary_dir_name')) {
+  document.getElementById('dirName').innerText = '(上次: ' + localStorage.getItem('diary_dir_name') + ')';
+}
+if (window.AndroidDiary) {
+  var androidDirName = AndroidDiary.getDirName();
+  if (androidDirName) {
+    dirHandle = makeAndroidDirHandle(androidDirName);
+    document.getElementById('dirName').innerText = androidDirName;
+  }
+} else {
+  restoreDirHandle();
+}
+renderList();
+</script>
+</body>
+</html>

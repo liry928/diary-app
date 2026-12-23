@@ -1,0 +1,18 @@
+# 构建产物
+build/
+*.apk
+*.idsig
+日记-unsigned.apk
+
+# 签名密钥（绝不要提交！）
+*.jks
+*.keystore
+*.p12
+apk/tools/signing/
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+*.log
+node_modules/
+__pycache__/
