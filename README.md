@@ -40,7 +40,7 @@ apk\tools\sign.ps1
 
 ## 下载
 
-最新版见 Releases 页面。
+最新版见 Release 页面：<https://github.com/liry928/diary-app/releases/latest>
 
 ## License
 
