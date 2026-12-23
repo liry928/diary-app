@@ -108,6 +108,10 @@
 
   <div id="tab-profile" class="view-container hidden">
     <h1>我的</h1>
+    <div class="list-item" onclick="checkUpdateClick()">
+      <span>检查更新</span>
+      <span style="color:#c7c7cc;">›</span>
+    </div>
     <div class="list-item" onclick="openExport()">
       <span>导出 Markdown</span>
       <span style="color:#c7c7cc;">›</span>
@@ -733,6 +737,12 @@ window.__onDirChosen = async function(name) {
 window.__onDirError = function(msg) {
   alert('选择文件夹失败：' + msg);
 };
+
+// ==================== 检查更新 ====================
+function checkUpdateClick() {
+  if (window.AndroidDiary && AndroidDiary.checkUpdate) { AndroidDiary.checkUpdate(); return; }
+  alert('检查更新仅在 App 内可用');
+}
 
 // ==================== 启动 ====================
 if (localStorage.getItem('diary_dir_name')) {

@@ -1,13 +1,20 @@
 package com.diary.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.DocumentsContract;
+import android.provider.Settings;
 import android.database.Cursor;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -15,8 +22,17 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
@@ -25,10 +41,18 @@ public class MainActivity extends Activity {
     private static final int REQ_SAVE_EXPORT = 1002;
     private static final int REQ_IMPORT_FILE = 1003;
 
+    private static final String REPO_API = "https://api.github.com/repos/liry928/diary-app/releases/latest";
+    private static final String APK_ASSET_NAME = "diary.apk";
+
     private WebView webView;
     private String pendingExport = null;
     private SharedPreferences prefs;
     private ValueCallback<Uri[]> fileChooserCallback;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private boolean isCheckingUpdate = false;
+    private boolean pendingInstallAfterPermission = false;
+    private boolean pendingCleanup = false;
+    private AlertDialog updateDialog;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -72,6 +96,316 @@ public class MainActivity extends Activity {
             }
         });
         webView.loadUrl("file:///android_asset/index.html");
+
+        // 启动时清理上次更新残留的 apk
+        cleanupUpdateCache();
+        // 启动时静默检查一次更新
+        uiHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                checkForUpdate(true);
+            }
+        }, 1500);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (pendingCleanup) {
+            pendingCleanup = false;
+            cleanupUpdateCache();
+        }
+        if (pendingInstallAfterPermission) {
+            pendingInstallAfterPermission = false;
+            if (canInstallUnknownApps()) {
+                File f = updateApkFile();
+                if (f.exists()) installApk(f);
+            }
+        }
+    }
+
+    // ==================== 更新：检查 ====================
+    private void checkForUpdate(final boolean silent) {
+        if (isCheckingUpdate) return;
+        isCheckingUpdate = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final JSONObject rel = httpGetJson(REPO_API);
+                    final String tag = optString(rel, "tag_name");
+                    final String body = optString(rel, "body");
+                    String version = normalizeVersion(tag);
+                    final boolean newer = isNewerVersion(version, currentVersionName());
+                    String apkUrl = null;
+                    long size = 0;
+                    JSONArray assets = rel.optJSONArray("assets");
+                    if (assets != null) {
+                        for (int i = 0; i < assets.length(); i++) {
+                            JSONObject a = assets.optJSONObject(i);
+                            if (a != null && APK_ASSET_NAME.equals(a.optString("name"))) {
+                                apkUrl = a.optString("browser_download_url");
+                                size = a.optLong("size");
+                                break;
+                            }
+                        }
+                    }
+                    final String urlFinal = apkUrl;
+                    final long sizeFinal = size;
+                    isCheckingUpdate = false;
+                    if (newer && urlFinal != null && !urlFinal.isEmpty()) {
+                        uiHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                showUpdateDialog(tag, body, urlFinal, sizeFinal);
+                            }
+                        });
+                    } else if (!silent) {
+                        uiHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                toast("已是最新版本（" + currentVersionName() + "）");
+                            }
+                        });
+                    }
+                } catch (Exception e) {
+                    isCheckingUpdate = false;
+                    if (!silent) {
+                        uiHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                toast("检查更新失败，请检查网络");
+                            }
+                        });
+                    }
+                }
+            }
+        }).start();
+    }
+
+    private void showUpdateDialog(String tag, String body, final String apkUrl, final long size) {
+        StringBuilder msg = new StringBuilder();
+        msg.append("当前版本 ").append(currentVersionName())
+                .append(" → 新版本 ").append(tag).append("\n\n");
+        if (body != null && !body.trim().isEmpty()) msg.append(body.trim()).append("\n\n");
+        if (size > 0) msg.append("安装包大小：").append(Math.round(size / 1024.0 / 10.0) / 100.0).append(" MB");
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("发现新版本")
+                .setMessage(msg.toString())
+                .setPositiveButton("下载并安装", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        downloadAndInstall(apkUrl);
+                    }
+                })
+                .setNegativeButton("以后再说", null)
+                .create();
+        updateDialog = d;
+        d.show();
+    }
+
+    private void downloadAndInstall(final String apkUrl) {
+        if (!hasNetworkHint()) {
+            toast("似乎没有网络");
+        }
+        final AlertDialog progress = new AlertDialog.Builder(this)
+                .setTitle("正在下载更新")
+                .setMessage("0%")
+                .setCancelable(false)
+                .create();
+        progress.show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection conn = null;
+                try {
+                    URL u = new URL(apkUrl);
+                    conn = (HttpURLConnection) u.openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setRequestProperty("User-Agent", "DiaryApp");
+                    conn.connect();
+                    int code = conn.getResponseCode();
+                    if (code != 200) throw new Exception("HTTP " + code);
+                    int total = conn.getContentLength();
+                    File dir = updateDir();
+                    if (!dir.exists()) dir.mkdirs();
+                    File out = updateApkFile();
+                    InputStream in = conn.getInputStream();
+                    FileOutputStream fos = new FileOutputStream(out);
+                    byte[] buf = new byte[8192];
+                    long done = 0;
+                    int n;
+                    int lastPct = -1;
+                    while ((n = in.read(buf)) > 0) {
+                        fos.write(buf, 0, n);
+                        done += n;
+                        if (total > 0) {
+                            final int pct = (int) (done * 100 / total);
+                            if (pct != lastPct && pct % 5 == 0) {
+                                lastPct = pct;
+                                uiHandler.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        progress.setMessage(pct + "%");
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    fos.close();
+                    in.close();
+                    uiHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            progress.dismiss();
+                            startInstall();
+                        }
+                    });
+                } catch (final Exception e) {
+                    uiHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            progress.dismiss();
+                            toast("下载失败：" + e.getMessage());
+                        }
+                    });
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        }).start();
+    }
+
+    private void startInstall() {
+        File f = updateApkFile();
+        if (!f.exists()) { toast("安装包不存在"); return; }
+        if (!canInstallUnknownApps()) {
+            // Android 8.0+ 需要用户允许“安装未知应用”
+            pendingInstallAfterPermission = true;
+            toast("请允许本应用安装未知应用");
+            Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName()));
+            try { startActivity(i); } catch (Exception e) { toast("无法打开设置"); }
+            return;
+        }
+        installApk(f);
+    }
+
+    private boolean canInstallUnknownApps() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return getPackageManager().canRequestPackageInstalls();
+        }
+        return true;
+    }
+
+    private void installApk(File apk) {
+        try {
+            Uri uri = Uri.parse("content://" + UpdateFileProvider.AUTHORITY + "/" + apk.getName());
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            pendingCleanup = true;
+        } catch (Exception e) {
+            toast("无法启动安装：" + e.getMessage());
+        }
+    }
+
+    private File updateDir() {
+        return new File(getCacheDir(), "update");
+    }
+
+    private File updateApkFile() {
+        return new File(updateDir(), APK_ASSET_NAME);
+    }
+
+    private void cleanupUpdateCache() {
+        try {
+            File dir = updateDir();
+            File[] files = dir.listFiles();
+            if (files != null) {
+                for (File f : files) f.delete();
+            }
+            dir.delete();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String currentVersionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "1.0";
+        }
+    }
+
+    private static String normalizeVersion(String tag) {
+        if (tag == null) return "";
+        String v = tag.trim();
+        if (v.startsWith("v") || v.startsWith("V")) v = v.substring(1);
+        return v;
+    }
+
+    private static boolean isNewerVersion(String remote, String local) {
+        try {
+            String[] a = remote.split("\\.");
+            String[] b = local.split("\\.");
+            int len = Math.max(a.length, b.length);
+            for (int i = 0; i < len; i++) {
+                int x = i < a.length ? Integer.parseInt(a[i].replaceAll("[^0-9]", "")) : 0;
+                int y = i < b.length ? Integer.parseInt(b[i].replaceAll("[^0-9]", "")) : 0;
+                if (x != y) return x > y;
+            }
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean hasNetworkHint() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            android.net.NetworkInfo ni = cm.getActiveNetworkInfo();
+            return ni != null && ni.isConnected();
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    private static JSONObject httpGetJson(String url) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(20000);
+            conn.setRequestProperty("Accept", "application/vnd.github+json");
+            conn.setRequestProperty("User-Agent", "DiaryApp");
+            conn.connect();
+            int code = conn.getResponseCode();
+            if (code != 200) throw new Exception("HTTP " + code);
+            InputStream in = conn.getInputStream();
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            return new JSONObject(bos.toString("UTF-8"));
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String optString(JSONObject o, String key) {
+        try { return o == null ? "" : o.optString(key, ""); } catch (Exception e) { return ""; }
+    }
+
+    private void toast(final String msg) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
     }
 
     // ==================== JS Bridge ====================
@@ -93,6 +427,21 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String getDirName() {
             return prefs.getString("dir_name", "");
+        }
+
+        @JavascriptInterface
+        public void checkUpdate() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    checkForUpdate(false);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getVersion() {
+            return currentVersionName();
         }
 
         @JavascriptInterface
