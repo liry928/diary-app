@@ -100,6 +100,36 @@
              border: 2px solid #c7c7cc; border-top-color: #007aff; border-radius: 50%;
              animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ================= 阅读页（Markdown 渲染） ================= */
+  .reader-body { flex: 1; overflow-y: auto; padding: 16px; padding-bottom: calc(60px + env(safe-area-inset-bottom)); -webkit-overflow-scrolling: touch; }
+  .reader-title { font-size: 24px; font-weight: 700; margin: 0 0 8px 0; }
+  .reader-date { font-size: 14px; color: #8e8e93; margin-bottom: 16px; display: block; }
+  .md-view { font-size: 16px; line-height: 1.7; color: #1c1c1e; word-wrap: break-word; }
+  .md-view h1 { font-size: 22px; margin: 18px 0 8px 0; }
+  .md-view h2 { font-size: 19px; margin: 16px 0 8px 0; }
+  .md-view h3 { font-size: 17px; margin: 14px 0 6px 0; }
+  .md-view p { margin: 0 0 10px 0; }
+  .md-view blockquote { margin: 10px 0; padding: 6px 12px; border-left: 3px solid #d4b05c; background: #f0f0f2; color: #48484a; border-radius: 4px; }
+  .md-view blockquote p { margin: 4px 0; }
+  .md-view ul, .md-view ol { margin: 0 0 10px 0; padding-left: 22px; }
+  .md-view li { margin: 2px 0; }
+  .md-view code { background: #ececf0; padding: 1px 5px; border-radius: 4px; font-size: 14px; font-family: Menlo, Consolas, monospace; }
+  .md-view pre { background: #f0f0f2; padding: 12px; border-radius: 8px; overflow-x: auto; margin: 10px 0; }
+  .md-view pre code { background: none; padding: 0; font-size: 13px; }
+  .md-view hr { border: none; border-top: 1px solid #d1d1d6; margin: 14px 0; }
+  .md-view a { color: #007aff; }
+
+  /* 编辑页右下角帮助按钮 */
+  .md-help-btn { position: fixed; right: 20px; bottom: calc(26px + env(safe-area-inset-bottom)); width: 40px; height: 40px;
+                 border-radius: 50%; border: 1px solid #c7c7cc; background: #fff; color: #8e8e93; font-size: 20px;
+                 line-height: 38px; text-align: center; box-shadow: 0 2px 8px rgba(0,0,0,0.08); z-index: 1100; cursor: pointer;
+                 pointer-events: auto; }
+  .md-help-btn.hidden-by-typing { display: none; }
+  .md-help-table { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 14px; }
+  .md-help-table td { border-bottom: 1px solid #ececf0; padding: 8px 4px; vertical-align: top; }
+  .md-help-table td:first-child { width: 88px; color: #48484a; white-space: nowrap; }
+  .md-help-table code { background: #f0f0f2; padding: 1px 5px; border-radius: 4px; font-family: Menlo, Consolas, monospace; font-size: 13px; }
 </style>
 </head>
 <body>
@@ -163,6 +193,29 @@
     <span id="editDate" class="input-date" style="cursor:pointer;display:inline;" onclick="openDatePicker()" title="点此修改日期"></span><span class="input-date" style="display:inline;margin-left:6px;color:#c7c7cc;cursor:pointer;" onclick="openDatePicker()">✎</span>
     <input type="date" id="datePicker" style="position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;" onchange="applyPickedDate(this.value)">
     <textarea id="editContent" class="input-content" placeholder="开始写点什么吧..." oninput="handleInput(this)"></textarea>
+  </div>
+  <button id="mdHelpBtn" class="md-help-btn" onclick="openMdHelp()" title="Markdown 用法">?</button>
+</div>
+
+<!-- ==================== 3.5 阅读页 ==================== -->
+<div id="readerPage" class="fullscreen-page hidden">
+  <div class="editor-header">
+    <button class="btn-text" onclick="readerBack()">‹ 返回</button>
+    <button class="btn-text" onclick="readerEdit()">编辑</button>
+  </div>
+  <div class="reader-body" id="readerBody">
+    <div class="reader-title" id="readerTitle"></div>
+    <span class="reader-date" id="readerDate"></span>
+    <div class="md-view" id="readerContent"></div>
+  </div>
+</div>
+
+<!-- ==================== 3.6 Markdown 用法 ==================== -->
+<div id="modalMdHelp" class="modal-overlay">
+  <div class="modal-content">
+    <h3 style="margin-top:0;">Markdown 用法</h3>
+    <div id="mdHelpBody"></div>
+    <button class="btn primary" onclick="closeMdHelp()">知道了</button>
   </div>
 </div>
 
@@ -320,7 +373,7 @@ function renderList() {
       var preview = entry.content || '无附加文本';
       var dateStr = formatDateCN(entry.date);
       
-      html += '<div class="card" onclick="openEditor(' + entry.id + ')">' +
+      html += '<div class="card" onclick="openReader(' + entry.id + ')">' +
           '<div class="card-content">' +
             '<div class="card-title">' + title + '</div>' +
             '<div class="card-meta">' + dateStr + ' &nbsp; ' + preview + '</div>' +
@@ -806,6 +859,178 @@ function checkUpdateClick() {
   alert('检查更新仅在 App 内可用');
 }
 
+// ==================== Markdown 渲染（阅读页） ====================
+function mdEscape(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function mdInline(escaped) {
+  // escaped 已做过 HTML 转义；只处理行内语法
+  var parts = escaped.split(/(`[^`\n]+`)/g);
+  var out = '';
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i];
+    if (p.length >= 2 && p.charAt(0) === '`' && p.charAt(p.length - 1) === '`') {
+      out += '<code>' + p.slice(1, -1) + '</code>';
+    } else {
+      var s = p;
+      s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+      s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/\*(.+?)\*/g, '<em>$1</em>');
+      s = s.replace(/~~(.+?)~~/g, '<del>$1</del>');
+      out += s;
+    }
+  }
+  return out;
+}
+
+function renderMarkdown(text) {
+  var src = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  var lines = src.split('\n');
+  var html = '';
+  var para = [];
+  function flushPara() {
+    if (para.length) {
+      var body = para.map(function(l) { return mdInline(l); }).join('<br>');
+      html += '<p>' + body + '</p>';
+      para = [];
+    }
+  }
+  var i = 0;
+  while (i < lines.length) {
+    var line = lines[i];
+    // 围栏代码块
+    if (/^```/.test(line)) {
+      flushPara();
+      var code = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i])) { code.push(lines[i]); i++; }
+      i++; // 跳过结束 ```
+      html += '<pre><code>' + mdEscape(code.join('\n')) + '</code></pre>';
+      continue;
+    }
+    if (/^\s*$/.test(line)) { flushPara(); i++; continue; }
+    if (/^\s*(---+|\*\*\*+)\s*$/.test(line)) { flushPara(); html += '<hr>'; i++; continue; }
+    var mh = line.match(/^(#{1,3})\s+(.*)$/);
+    if (mh) {
+      flushPara();
+      var lvl = mh[1].length;
+      html += '<h' + lvl + '>' + mdInline(mdEscape(mh[2])) + '</h' + lvl + '>';
+      i++;
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      flushPara();
+      var q = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        q.push(mdInline(mdEscape(lines[i].replace(/^\s*>\s?/, ''))));
+        i++;
+      }
+      html += '<blockquote><p>' + q.join('<br>') + '</p></blockquote>';
+      continue;
+    }
+    if (/^\s*[-*+]\s+/.test(line)) {
+      flushPara();
+      var ul = [];
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        ul.push('<li>' + mdInline(mdEscape(lines[i].replace(/^\s*[-*+]\s+/, ''))) + '</li>');
+        i++;
+      }
+      html += '<ul>' + ul.join('') + '</ul>';
+      continue;
+    }
+    if (/^\s*\d+\.\s+/.test(line)) {
+      flushPara();
+      var ol = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        ol.push('<li>' + mdInline(mdEscape(lines[i].replace(/^\s*\d+\.\s+/, ''))) + '</li>');
+        i++;
+      }
+      html += '<ol>' + ol.join('') + '</ol>';
+      continue;
+    }
+    para.push(mdEscape(line));
+    i++;
+  }
+  flushPara();
+  return html;
+}
+
+// ==================== 阅读页 ====================
+var readerId = null;
+
+function openReader(id) {
+  var e = findEntry(id);
+  if (!e) return;
+  // 记住列表当前位置，返回时恢复
+  listScrollY = window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
+  readerId = id;
+  document.getElementById('readerTitle').innerText = e.title || '无标题';
+  document.getElementById('readerDate').innerText = formatDateCN(e.date);
+  var body = e.content || '';
+  document.getElementById('readerContent').innerHTML = body ? renderMarkdown(body) : '<p style="color:#8e8e93;">（无正文）</p>';
+  document.getElementById('readerPage').className = 'fullscreen-page';
+  document.getElementById('readerBody').scrollTop = 0;
+}
+
+function readerBack() {
+  document.getElementById('readerPage').className = 'fullscreen-page hidden';
+  renderList();
+  restoreListScroll();
+}
+
+function readerEdit() {
+  document.getElementById('readerPage').className = 'fullscreen-page hidden';
+  openEditor(readerId);
+}
+
+// ==================== Markdown 用法帮助 ====================
+function mdHelpHtml() {
+  var rows = [
+    ['标题', '<code># 一级标题</code>　<code>## 二级标题</code>　<code>### 三级标题</code>', '单独一行写，# 后面要有空格'],
+    ['粗体', '<code>**加粗文字**</code>', '显示为 <strong>加粗文字</strong>'],
+    ['引用', '<code>&gt; 引用内容</code>', '前面加 &gt; 和空格'],
+    ['斜体', '<code>*斜体文字*</code>', '显示为 <em>斜体文字</em>'],
+    ['删除线', '<code>~~划掉的字~~</code>', '显示为 <del>划掉的字</del>'],
+    ['无序列表', '<code>- 第一项</code>', '每行一个，行首是 - 加空格'],
+    ['有序列表', '<code>1. 第一项</code>', '每行一个，数字加点加空格'],
+    ['行内代码', '<code>`代码`</code>', '用反引号包起来'],
+    ['代码块', '<code>```</code> 换行写代码 换行 <code>```</code>', '三反引号独占一行开始/结束'],
+    ['链接', '<code>[文字](https://...) </code>', '只支持 http/https 地址'],
+    ['分割线', '<code>---</code>', '单独一行']
+  ];
+  var h = '<table class="md-help-table">';
+  for (var i = 0; i < rows.length; i++) {
+    h += '<tr><td>' + rows[i][0] + '</td><td>' + rows[i][1] + '<br><span style="color:#8e8e93;font-size:12px;">' + rows[i][2] + '</span></td></tr>';
+  }
+  h += '</table>';
+  h += '<p style="color:#8e8e93;font-size:13px;">直接换行就是换行，不用空行。<br>普通文字不用写任何符号。</p>';
+  return h;
+}
+
+function openMdHelp() {
+  document.getElementById('mdHelpBody').innerHTML = mdHelpHtml();
+  document.getElementById('modalMdHelp').className = 'modal-overlay show';
+}
+
+function closeMdHelp() {
+  document.getElementById('modalMdHelp').className = 'modal-overlay';
+}
+
+function initMdHelpBtn() {
+  var btn = document.getElementById('mdHelpBtn');
+  if (!btn) return;
+  function hide() { btn.className = 'md-help-btn hidden-by-typing'; }
+  function show() { btn.className = 'md-help-btn'; }
+  var ids = ['editTitle', 'editContent'];
+  for (var i = 0; i < ids.length; i++) {
+    var el = document.getElementById(ids[i]);
+    if (!el) continue;
+    el.addEventListener('focus', hide);
+    el.addEventListener('blur', show);
+  }
+}
+
 // ==================== 启动 ====================
 if (localStorage.getItem('diary_dir_name')) {
   document.getElementById('dirName').innerText = '(上次: ' + localStorage.getItem('diary_dir_name') + ')';
@@ -819,6 +1044,7 @@ if (window.AndroidDiary) {
 } else {
   restoreDirHandle();
 }
+initMdHelpBtn();
 renderList();
 </script>
 </body>
