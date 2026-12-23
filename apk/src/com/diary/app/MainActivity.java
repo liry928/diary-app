@@ -19,20 +19,26 @@ import android.database.Cursor;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
@@ -75,7 +81,27 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setTextZoom(100);
 
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                String scheme = uri == null ? "" : uri.getScheme();
+                if ("http".equals(scheme) || "https".equals(scheme)) {
+                    // 链接一律交给系统浏览器，不在 WebView 里加载（否则失败页没有返回键）
+                    try {
+                        Intent i = new Intent(Intent.ACTION_VIEW, uri);
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                    } catch (Exception e) {
+                        toast("无法打开链接");
+                    }
+                    return true;
+                }
+                return false;
+            }
+        });
+        // 让 target="_blank" 链接也走 shouldOverrideUrlLoading，不在 WebView 内开新窗口
+        s.setSupportMultipleWindows(false);
         webView.addJavascriptInterface(new Bridge(), "AndroidDiary");
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -148,10 +174,11 @@ public class MainActivity extends Activity {
                 pendingManualCheck = false;
                 if (error != null) {
                     if (isManual) {
+                        final String msg = describeCheckError(error);
                         uiHandler.post(new Runnable() {
                             @Override
                             public void run() {
-                                toast("检查更新失败，请检查网络");
+                                toast(msg);
                                 notifyUpdateFinished();
                             }
                         });
@@ -203,6 +230,30 @@ public class MainActivity extends Activity {
             webView.evaluateJavascript("window.__onUpdateChecked && window.__onUpdateChecked();", null);
         } catch (Exception ignored) {
         }
+    }
+
+    private static class HttpStatusException extends Exception {
+        final int code;
+        HttpStatusException(int code) {
+            super("HTTP " + code);
+            this.code = code;
+        }
+    }
+
+    private static String describeCheckError(Exception e) {
+        if (e instanceof HttpStatusException) {
+            int code = ((HttpStatusException) e).code;
+            if (code == 403) return "检查更新失败：GitHub 接口限流（403），请稍后再试";
+            if (code == 404) return "检查更新失败：未找到发布信息（404）";
+            return "检查更新失败：服务器返回 " + code;
+        }
+        if (e instanceof SocketTimeoutException) return "检查更新失败：请求超时，请检查网络";
+        if (e instanceof UnknownHostException) return "检查更新失败：域名解析失败，请检查网络";
+        if (e instanceof ConnectException) return "检查更新失败：连接失败，请检查网络";
+        if (e instanceof javax.net.ssl.SSLException) return "检查更新失败：HTTPS 握手失败，请检查网络代理";
+        if (e instanceof JSONException) return "检查更新失败：返回数据解析失败";
+        String m = e.getMessage();
+        return "检查更新失败：" + ((m == null || m.isEmpty()) ? e.getClass().getSimpleName() : m);
     }
 
     private void showUpdateDialog(String tag, String body, final String apkUrl, final long size) {
@@ -414,7 +465,7 @@ public class MainActivity extends Activity {
             conn.setRequestProperty("User-Agent", "DiaryApp");
             conn.connect();
             int code = conn.getResponseCode();
-            if (code != 200) throw new Exception("HTTP " + code);
+            if (code != 200) throw new HttpStatusException(code);
             InputStream in = conn.getInputStream();
             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
             byte[] buf = new byte[4096];
@@ -463,7 +514,7 @@ public class MainActivity extends Activity {
                 public void run() {
                     long now = System.currentTimeMillis();
                     if (isCheckingUpdate) {
-                        // 启动静默检查进行中用户点了手动检查：等这次结束补查一次，只补一次
+                        // 启动静默检查进行中用户点了手动检查：等这次结束按手动结果反馈
                         pendingManualCheck = true;
                         return;
                     }
@@ -648,7 +699,13 @@ public class MainActivity extends Activity {
                 new android.webkit.ValueCallback<String>() {
                     @Override
                     public void onReceiveValue(String value) {
-                        if (!"\"1\"".equals(value)) MainActivity.super.onBackPressed();
+                        if ("\"1\"".equals(value)) return;
+                        // 兜底：若 WebView 里意外发生过跳转，先退回上一页
+                        if (webView.canGoBack()) {
+                            webView.goBack();
+                        } else {
+                            MainActivity.super.onBackPressed();
+                        }
                     }
                 });
     }
