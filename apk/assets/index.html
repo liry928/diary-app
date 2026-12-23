@@ -381,14 +381,14 @@ function renderList() {
     });
     for (var j = 0; j < groups[yearStr].length; j++) {
       var entry = groups[yearStr][j];
-      var title = entry.title || (entry.content ? entry.content.substring(0,15) : '无标题');
-      var preview = entry.content || '无附加文本';
+      var title = stripMarkdown(entry.title || (entry.content ? entry.content.substring(0,15) : '无标题'));
+      var preview = stripMarkdown(entry.content || '') || '无附加文本';
       var dateStr = formatDateCN(entry.date);
       
       html += '<div class="card" onclick="openReader(' + entry.id + ')">' +
           '<div class="card-content">' +
-            '<div class="card-title">' + title + '</div>' +
-            '<div class="card-meta">' + dateStr + ' &nbsp; ' + preview + '</div>' +
+            '<div class="card-title">' + mdEscape(title) + '</div>' +
+            '<div class="card-meta">' + dateStr + ' &nbsp; ' + mdEscape(preview) + '</div>' +
           '</div>' +
         '</div>';
     }
@@ -874,6 +874,24 @@ function checkUpdateClick() {
 // ==================== Markdown 渲染（阅读页） ====================
 function mdEscape(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// 列表卡片预览：把 Markdown 语法符号去掉，只留纯文字（单行省略显示）
+function stripMarkdown(text) {
+  var s = String(text || '');
+  s = s.replace(/```[\s\S]*?```/g, ' ');                 // 代码块
+  s = s.replace(/^#{1,3}\s+/gm, '');                      // 标题 #
+  s = s.replace(/^\s*>\s?/gm, '');                        // 引用 >
+  s = s.replace(/^\s*[-*+]\s+/gm, '');                    // 无序列表
+  s = s.replace(/^\s*\d+\.\s+/gm, '');                    // 有序列表
+  s = s.replace(/^\s*(---+|\*\*\*+)\s*$/gm, '');          // 分割线
+  s = s.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1');        // 链接/图片 → 文字
+  s = s.replace(/~~(.+?)~~/g, '$1');
+  s = s.replace(/\*\*(.+?)\*\*/g, '$1');
+  s = s.replace(/\*(.+?)\*/g, '$1');
+  s = s.replace(/`([^`]+)`/g, '$1');
+  s = s.replace(/\s+/g, ' ').trim();
+  return s;
 }
 
 function mdInline(escaped) {
