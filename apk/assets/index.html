@@ -136,6 +136,14 @@
   .md-help-table td { border-bottom: 1px solid #ececf0; padding: 8px 4px; vertical-align: top; }
   .md-help-table td:first-child { width: 80px; color: #48484a; white-space: nowrap; }
   .md-help-table code { background: #f0f0f2; padding: 1px 5px; border-radius: 4px; font-family: Menlo, Consolas, monospace; font-size: 13px; }
+
+  /* 删除确认弹窗 */
+  .modal-content.del-dialog { padding: 26px 20px 16px 20px; padding-bottom: 16px; }
+  .del-msg { font-size: 15px; line-height: 1.5; color: #1c1c1e; text-align: center; }
+  .del-sub { font-size: 13px; line-height: 1.5; color: #8e8e93; margin-top: 6px; text-align: center; }
+  .del-actions { display: flex; gap: 10px; margin-top: 20px; }
+  .del-actions .btn { flex: 1; width: auto; margin-top: 0; height: 44px; padding: 0; font-size: 16px; }
+  .btn.danger { background: #ff3b30; color: #fff; }
 </style>
 </head>
 <body>
@@ -225,6 +233,18 @@
     <h3 style="margin-top:0;">Markdown 用法</h3>
     <div id="mdHelpBody" class="dialog-body"></div>
     <button class="btn primary" onclick="closeMdHelp()">知道了</button>
+  </div>
+</div>
+
+<!-- ==================== 删除确认弹窗 ==================== -->
+<div id="modalDelete" class="modal-overlay center" onclick="if(event.target===this)closeDeleteConfirm()">
+  <div class="modal-content dialog del-dialog">
+    <div class="del-msg">确定要删除这条日记吗？</div>
+    <div class="del-sub">删除后无法恢复，已同步的 .md 文件也会一起删除。</div>
+    <div class="del-actions">
+      <button class="btn secondary" onclick="closeDeleteConfirm()">取消</button>
+      <button class="btn danger" onclick="confirmDelete()">删除</button>
+    </div>
   </div>
 </div>
 
@@ -484,8 +504,16 @@ function restoreListScroll() {
 }
 
 function deleteCurrent() {
-  if (!confirm('确定要删除这条日记吗？')) return;
-  
+  document.getElementById('modalDelete').className = 'modal-overlay show center';
+}
+
+function closeDeleteConfirm() {
+  document.getElementById('modalDelete').className = 'modal-overlay center';
+}
+
+function confirmDelete() {
+  closeDeleteConfirm();
+  if (!currentEditId) return;
   removeSyncedFile(currentEditId);
   var newEntries = [];
   for (var i = 0; i < entries.length; i++) {

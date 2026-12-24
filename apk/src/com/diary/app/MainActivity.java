@@ -788,12 +788,14 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         webView.evaluateJavascript(
-                "(function(){var e=document.getElementById('editorPage');" +
-                "if(e&&e.className.indexOf('fullscreen-page')>=0&&e.className.indexOf('hidden')<0){handleBack();return '1';}" +
-                "var r=document.getElementById('readerPage');" +
-                "if(r&&r.className.indexOf('fullscreen-page')>=0&&r.className.indexOf('hidden')<0){readerBack();return '1';}" +
+                "(function(){var d=document.getElementById('modalDelete');" +
+                "if(d&&d.className.indexOf('show')>=0){closeDeleteConfirm();return '1';}" +
                 "var h=document.getElementById('modalMdHelp');" +
                 "if(h&&h.className.indexOf('show')>=0){closeMdHelp();return '1';}" +
+                "var r=document.getElementById('readerPage');" +
+                "if(r&&r.className.indexOf('fullscreen-page')>=0&&r.className.indexOf('hidden')<0){readerBack();return '1';}" +
+                "var e=document.getElementById('editorPage');" +
+                "if(e&&e.className.indexOf('fullscreen-page')>=0&&e.className.indexOf('hidden')<0){handleBack();return '1';}" +
                 "return '0';})()",
                 new android.webkit.ValueCallback<String>() {
                     @Override
